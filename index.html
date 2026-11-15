@@ -184,6 +184,9 @@ select.fld{padding:0 10px;font-weight:700}
 .sheet-body{overflow-y:auto;-webkit-overflow-scrolling:touch;min-height:0}
 
 /* ── Quick list matches ── */
+.qlh{margin:16px 2px 2px;font-size:12px;font-weight:900;letter-spacing:.06em;text-transform:uppercase;color:#1c1c1e;display:flex;align-items:baseline;gap:8px}
+.qlh span{font-size:11px;font-weight:600;color:#999;text-transform:none;letter-spacing:0;font-style:italic}
+.qlq{width:52px;flex-shrink:0;height:34px;border-radius:9px;border:1.5px solid rgba(0,0,0,.12);background:#fff;text-align:center;font:inherit;font-size:15px;font-weight:800;padding:0 2px}
 .qm{border-radius:12px;margin-top:8px;padding:12px;border:2px solid transparent}
 .qm.g{background:var(--green-lt);border-color:#a7f3d0}
 .qm.y{background:var(--yellow-lt);border-color:#fde68a}
@@ -450,9 +453,9 @@ select.fld{padding:0 10px;font-weight:700}
   <div class="sheet">
     <div class="grab"></div>
     <h3>📋 Paste a materials list</h3>
-    <div class="hint">One item per line. Put the qty first: <b>80 3/4 pex</b>, <b>4 2" pvc 90</b>. No number = 1.</div>
+    <div class="hint">One item per line, qty first or last (<b>4 90s</b>, <b>tee x3</b>). No number = 1. A line like <b>1/2 pex</b> or <b>3/4</b> sets the size &amp; material for the lines under it.</div>
     <div class="sheet-body" id="qlBody">
-      <textarea id="qlText" class="fld" style="height:150px;padding:12px 14px;line-height:1.7;resize:none" placeholder="80 1/2 pex pipe&#10;4 2&quot; pvc 90&#10;toilet flange&#10;wax ring&#10;2 3/4 ball valve"></textarea>
+      <textarea id="qlText" class="fld" style="height:150px;padding:12px 14px;line-height:1.7;resize:none" placeholder="1/2 pex&#10;80 pipe&#10;6 90s&#10;sleeves&#10;3/4&#10;couplings x4&#10;valve&#10;toilet flange"></textarea>
       <div id="qlResults"></div>
     </div>
     <div class="acts" id="qlActs"></div>
@@ -1335,73 +1338,326 @@ function shareQuote() {
 // ════════════════════════════════════════════════════════════
 //  Quick list → cart  (green = sure · yellow = pick one · red = no match)
 // ════════════════════════════════════════════════════════════
-let qlRows = [];   // [{line, qty, query, status, key, options:[items]}]
+let qlRows = [];   // [{line, qty, status, key, options, ctx, note, header}]
+const QL_LEARN_KEY = 'asr_ql_learn_v1';
+function qlLearned() { try { return JSON.parse(localStorage.getItem(QL_LEARN_KEY) || '{}'); } catch (e) { return {}; } }
+function qlRemember(sig, key) { if (!sig) return; const m = qlLearned(); m[sig] = key; try { localStorage.setItem(QL_LEARN_KEY, JSON.stringify(m)); } catch (e) {} }
 function openQuickList() {
   $('qlText').value = ''; qlRows = [];
   $('qlText').style.display = ''; $('qlResults').innerHTML = '';
   $('qlActs').innerHTML = `<button class="btn ghost" onclick="closeSheet('qlSheet')">Cancel</button><button class="btn blue" style="flex:2" onclick="matchQuickList()">🔍 Match items</button>`;
   openSheet('qlSheet'); setTimeout(() => $('qlText').focus(), 200);
 }
-function parseLine(line) {
-  let qty = 1, q = line.trim().replace(/^[-•*·]\s*/, '');
-  let m = q.match(/^(\d+(?:\.\d+)?)\s*(?:x|ft|'|pcs?|ea)?\s+(.+)$/i);   // "80 pex", "4x 90", "10ft copper"
-  // careful: "3/4 ball valve" starts with a size, not a qty
-  if (m && !/^\d+\/\d+/.test(q) && !/^\d+(?:-\d+\/\d+)?"/.test(q)) { qty = parseFloat(m[1]); q = m[2]; }
-  else if ((m = q.match(/^(.+?)\s*(?:x|qty|-)\s*(\d+(?:\.\d+)?)\s*$/i))) { q = m[1]; qty = parseFloat(m[2]); }   // "pex x 80"
-  return { qty: qty || 1, query: q.trim() };
+
+// ── Vocabulary ──────────────────────────────────────────────
+// material families: what a word in the list means → family id
+const QL_MAT_WORDS = {
+  pex: 'pex', propex: 'pex', uponor: 'pex', wirsbo: 'pex', expansion: 'pex',
+  copper: 'copper', cu: 'copper', cp: 'copper', sweat: 'copper', swt: 'copper', solder: 'copper', sw: 'copper',
+  press: 'press', propress: 'press', viega: 'press',
+  mega: 'mega', megapress: 'mega', megapressg: 'mega',
+  pvc: 'pvc', dwv: 'pvc', abs: 'pvc', sch40: 'pvc', foam: 'pvc',
+  black: 'black', blk: 'black', iron: 'black', gas: 'black',
+  csst: 'csst', counterstrike: 'csst', tracpipe: 'csst'
+};
+const QL_MAT_LABEL = { pex: 'PEX', copper: 'Copper', press: 'ProPress', mega: 'MegaPress', pvc: 'PVC', black: 'Black', csst: 'CSST' };
+// what a list word stands for (canonical word)
+const QL_ALIAS = {
+  ell: 'elbow', el: 'elbow', elb: 'elbow', elbo: 'elbow', l: 'elbow',
+  sleeve: 'ring', slv: 'ring', crimp: 'ring',
+  cpl: 'coupling', cplg: 'coupling', coup: 'coupling', coupler: 'coupling', coupl: 'coupling',
+  street: 'st', strt: 'st',
+  val: 'valve', valv: 'valve', bv: 'valve', shutoff: 'valve',
+  t: 'tee', ma: 'male', mip: 'male', mpt: 'male', fa: 'female', fip: 'female', fpt: 'female',
+  adaptor: 'adapter', adapt: 'adapter', adp: 'adapter', ada: 'adapter',
+  hangar: 'hanger', hngr: 'hanger', hang: 'hanger',
+  tube: 'pipe', tubing: 'pipe', roll: 'pipe', stick: 'pipe', line: 'pipe',
+  dropear: 'ear', dropell: 'ear',
+  reducer: 'bush', reducing: 'bush', bushing: 'bush',
+  co: 'cleanout', clean: 'cleanout',
+  escutcheon: 'escutcheons', esc: 'escutcheons', trim: 'escutcheons',
+  stubout: 'stub', stub: 'stub',
+  gd: 'disposal', disp: 'disposal', disposer: 'disposal',
+  wh: 'heater', dw: 'dishwasher', ptrap: 'trap', fla: 'flange',
+  nohub: 'hub', fernco: 'fernco', marvel: 'marvel'
+};
+// a canonical word can satisfy these name words too
+const QL_COVER = {
+  '90': ['90', 'elbow'], '45': ['45', 'elbow'], '22': ['22', '22.5', 'elbow'], '60': ['60', 'elbow'],
+  elbow: ['elbow'], valve: ['valve', 'ball'], ring: ['ring', 'seal'],
+  male: ['male', 'adapter', 'mip'], female: ['female', 'adapter', 'fip'],
+  ear: ['ear'], toilet: ['toilet', 'closet', 'flange'], stub: ['stub', 'out'], flange: ['flange', 'closet'], bolt: ['bolt', 'bolts', 'johnny'],
+  heater: ['heater', 'water'], hub: ['hub', 'no']
+};
+const QL_STOP = new Set(['x', 'w', 'with', 'of', 'and', 'the', 'a', 'for', 'to', 'in', 'pro', 'hnbr', 'pxp', 'ftgxp']);
+const QL_SIZES = ['1/2', '3/4', '1', '1-1/4', '1-1/2', '2', '3', '4'];
+
+function qlStem(w) {
+  if (/^\d/.test(w)) return w.replace(/s$/, '');        // 90s → 90
+  if (w.length <= 3 || w.endsWith('ss')) return w;
+  if (w.endsWith('ies')) return w.slice(0, -3) + 'y';
+  if (/(ches|shes|xes)$/.test(w)) return w.slice(0, -2);
+  if (w.endsWith('s')) return w.slice(0, -1);
+  return w;
 }
-function matchQuickList() {
-  const lines = $('qlText').value.split('\n').map(l => l.trim()).filter(Boolean);
-  if (!lines.length) { flagBad($('qlText')); return; }
-  qlRows = lines.map(line => {
-    const { qty, query } = parseLine(line);
-    const res = searchItems(query, 6);
-    const best = res[0], second = res[1];
-    let status = 'r';
-    if (best && best._s >= 6) {
-      const clear = !second || best._s - second._s >= 8 || best._s >= second._s * 1.4;
-      status = best._s >= 14 && clear ? 'g' : 'y';
+function qlLev(a, b) {
+  if (Math.abs(a.length - b.length) > 2) return 9;
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
+      i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1] ? d[i - 2][j - 2] + 1 : 99);
+  return d[a.length][b.length];
+}
+// lowercase, unify symbols, split into words (keeps sizes like 1-1/2 and 3/4x1/2 whole)
+function qlWords(s) {
+  return norm(s)
+    .replace(/[×]/g, 'x').replace(/°/g, ' ').replace(/\bst\./g, 'st ')
+    .replace(/\bpro[\s-]+pex\b/g, 'propex').replace(/\bpro[\s-]+press\b/g, 'propress').replace(/\bmega[\s-]+press(-g)?\b/g, 'megapress')
+    .replace(/\bcounter[\s-]+strike\b/g, 'counterstrike').replace(/\bdrop[\s-]+ears?\b/g, 'dropear').replace(/\bstub[\s-]+outs?\b/g, 'stubout')
+    .replace(/\bno[\s-]+hub\b/g, 'nohub').replace(/\bshut[\s-]*offs?\b/g, 'shutoff').replace(/\bp[\s-]trap/g, 'ptrap')
+    .replace(/\bj[\s-]+hooks?\b/g, 'jhook').replace(/\bmickey[\s-]+mouse\b/g, 'mickeymouse')
+    .replace(/["”″]|''/g, ' ').replace(/[(),;:!?•*·]/g, ' ')
+    .split(/\s+/).map(w => w.replace(/^[-.']+|[-.']+$/g, '')).filter(Boolean);
+}
+
+// ── Catalog index (rebuilt when the price book changes) ──
+let _qlIdx = null, _qlIdxSig = '';
+function qlItemSize(it) {
+  const m = norm(it.cat).match(/^(\d+-\d\/\d|\d\/\d|\d+)"/) || norm(it.name).match(/^(\d+-\d\/\d|\d\/\d|\d+)"/);
+  return m ? m[1] : null;
+}
+function qlItemMat(it) {
+  const c = norm(it.cat), n = norm(it.name);
+  if (/pro pex/.test(c)) return 'pex';
+  if (/sweat/.test(c)) return 'copper';
+  if (/megapress/.test(c)) return 'mega';
+  if (/pro press/.test(c)) return 'press';
+  if (/black/.test(c)) return 'black';
+  if (/pvc|dwv/.test(c)) return 'pvc';
+  if (/counter strike|csst/.test(n)) return 'csst';
+  if (/^(\S+ )?pex\b|\bpex pipe/.test(n)) return 'pex';
+  if (/copper/.test(n)) return 'copper';
+  if (/black/.test(n)) return 'black';
+  return null;
+}
+function qlIndex() {
+  const items = allItems();
+  const sig = items.length + '|' + items.map(i => i.key).join('').length;
+  if (_qlIdx && sig === _qlIdxSig) return _qlIdx;
+  _qlIdx = items.map(it => {
+    const size = qlItemSize(it), mat = qlItemMat(it);
+    const nameW = qlWords(it.name).map(qlStem).map(w => QL_ALIAS[w] && w.length > 2 ? QL_ALIAS[w] : w).filter(w => !QL_STOP.has(w) && w !== size && !(size && w === size + '"'));
+    const catW = qlWords(it.cat).map(qlStem).filter(w => !QL_STOP.has(w) && !/^\d/.test(w));
+    return { it, size, mat, nameW, catW };
+  });
+  _qlIdxSig = sig;
+  return _qlIdx;
+}
+
+// ── Read one line: qty · size · material · item words ──
+function qlDec(n) { return { '.5': '1/2', '0.5': '1/2', '.75': '3/4', '0.75': '3/4', '1.25': '1-1/4', '1.5': '1-1/2', '1.0': '1', '2.0': '2' }[n] || n; }
+function qlParse(raw) {
+  let s = ' ' + raw.trim().replace(/^[-•*·>]+\s*/, '') + ' ';
+  let qty = null, size = null, mat = null, header = /:\s*$/.test(raw);
+  s = s.replace(/:\s*$/, ' ');
+  // words for sizes
+  s = s.replace(/\bhalf(\s*inch)?\b/gi, ' 1/2 ').replace(/\bthree[\s-]*quarters?(\s*inch)?\b/gi, ' 3/4 ');
+  // trailing qty: "90 x4", "90 (4)", "coupling - 6", "tee qty 3"
+  let m = s.match(/^(.*\S)\s*(?:\bx|×|\bqty|@|-|\()\s*(\d+(?:\.\d+)?)\s*(?:pcs?|ea|ft|')?\)?\s*$/i);
+  if (m && !/\d\/\d\s*$/.test(m[0].trim()) && !/[\/-]\d+$/.test(m[1] + '-')) { s = ' ' + m[1] + ' '; qty = parseFloat(m[2]); }
+  // leading qty: "4 90s", "80' pex", "10ft copper", "4x tee", "6- couplings"
+  if (qty === null && (m = s.match(/^\s*\((\d+(?:\.\d+)?)\)\s*(.*)$/))) { qty = parseFloat(m[1]); s = ' ' + m[2] + ' '; }
+  if (qty === null) {
+    m = s.match(/^\s*(\d+(?:\.\d+)?)\s*(x|pcs?|pc|ea|ft|feet|'|-)?\s+(.*)$/i) || s.match(/^\s*(\d+(?:\.\d+)?)\s*(x|pcs?|ea|ft|feet|'|-)(\D.*)$/i);
+    if (m) {
+      const n = m[1], rest = m[3].trim();
+      if (!rest && !/^(ft|feet|')$/i.test(m[2] || '')) m = null;   // "90" on its own is a 90, not a qty
     }
-    return { line, qty, query, status, key: status === 'g' ? best.key : null, options: res.filter(r => r._s >= 3).slice(0, 5) };
+    if (m) {
+      const n = m[1], rest = m[3].trim();
+      const lookMat = (qlWords(rest).map(w => QL_MAT_WORDS[w]).find(Boolean)) || null;
+      if (/^\d\/\d/.test(rest) && n === '1' && !m[2] && !['pex', 'copper', 'press', 'mega', 'black', 'csst'].includes(lookMat)) {
+        size = '1-' + rest.match(/^\d\/\d/)[0]; s = ' ' + rest.replace(/^\d\/\d\S*/, '') + ' ';     // "1 1/2 pvc" = 1-1/2"
+      } else if (/^(?:"|in\b|inch)/i.test(rest) && !m[2]) {
+        // "3 inch 90" → size, not qty
+      } else if (n.includes('.') && !m[2] && QL_SIZES.includes(qlDec(n))) {
+        size = qlDec(n); s = ' ' + rest + ' ';
+      } else if (/^(?:-)$/.test(m[2] || '') && /^\d\/\d/.test(rest)) {
+        size = n + '-' + rest.match(/^\d\/\d/)[0]; s = ' ' + rest.replace(/^\d\/\d\S*/, '') + ' ';   // "1-1/2 ..."
+      } else { qty = parseFloat(n); s = ' ' + rest + ' '; }
+    }
+  }
+  let words = qlWords(s);
+  const extra = [], items = [];
+  for (let i = 0; i < words.length; i++) {
+    let w = words[i];
+    let sz = null;
+    let mm;
+    if ((mm = w.match(/^(\d)-(\d\/\d)"?$/))) sz = mm[1] + '-' + mm[2];
+    else if ((mm = w.match(/^(\d\/\d|\d(?:-\d\/\d)?)(?:"|in|inch)?x(\d\/\d|\d(?:-\d\/\d)?)(?:x(\d\/\d|\d(?:-\d\/\d)?))?"?$/))) { sz = mm[1]; extra.push(w.replace(/["]|in(?=x|$)|inch/g, '')); }
+    else if ((mm = w.match(/^(\d\/\d)(?:"|in|inch)?$/))) sz = mm[1];
+    else if ((mm = w.match(/^(\d(?:\.\d+)?)(?:"|in|inch)$/))) sz = qlDec(mm[1]);
+    else if ((mm = w.match(/^(\d(?:\.\d+)?)$/)) && (QL_SIZES.includes(qlDec(w)) ) && (words[i + 1] === 'in' || words[i + 1] === 'inch' || ['1', '2', '3', '4'].includes(w) || w.includes('.'))) {
+      sz = qlDec(w); if (words[i + 1] === 'in' || words[i + 1] === 'inch') i++;
+    }
+    else if (w === 'x' && sz === null && size && /^\d/.test(words[i + 1] || '')) { extra.push(size + 'x' + words[i + 1].replace(/"/g, '')); i++; continue; }
+    if (sz) { if (!size) size = sz; else if (sz !== size) extra.push(size + 'x' + sz); continue; }
+    if (w === 'inch' || w === 'in') continue;
+    const st = qlStem(w);
+    if (QL_MAT_WORDS[st] && !mat) { mat = QL_MAT_WORDS[st]; continue; }
+    if (QL_MAT_WORDS[st]) { items.push(st); continue; }   // second material word: "press x pex" — keep it
+    if (QL_STOP.has(st)) continue;
+    items.push(QL_ALIAS[st] || st);
+  }
+  return { qty, size, mat, words: items.concat(extra.map(e => e.replace(/x(\d)/g, 'x$1'))), header };
+}
+
+// ── Score an item against the words ──
+function qlScore(words, x) {
+  let score = 0, all = true;
+  const used = new Set();
+  for (const w of words) {
+    const cov = QL_COVER[w] || [w];
+    let best = 0, hit = [];
+    for (const t of x.nameW) {
+      let s = 0;
+      if (cov.includes(t)) s = 10;
+      else if (t === w) s = 10;
+      else if (w.length >= 3 && t.startsWith(w)) s = 7;
+      else if (w.length >= 4 && t.length >= 4 && qlLev(w, t) <= (w.length >= 7 ? 2 : 1)) s = 6;
+      if (s > best) { best = s; hit = [t]; } else if (s && s === best) hit.push(t);
+    }
+    // a cover word that matched also claims its partners ("90" covers "elbow")
+    if (best === 10) x.nameW.forEach(t => { if (cov.includes(t)) used.add(t); });
+    hit.forEach(t => used.add(t));
+    if (!best) {
+      if (x.catW.some(t => t === w || (w.length >= 4 && t.startsWith(w)) || (w.length >= 5 && qlLev(w, t) <= 1))) best = 5;
+      else if (QL_MAT_WORDS[w] && QL_MAT_WORDS[w] === x.mat) best = 6;
+    }
+    if (!best) all = false;
+    score += best;
+  }
+  const loose = x.nameW.filter(t => !used.has(t) && !QL_MAT_WORDS[t] && !QL_STOP.has(t)).length;
+  return { score: score - loose * 2, all };
+}
+function qlFind(words, size, mat, allowNoMat) {
+  const out = [];
+  for (const x of qlIndex()) {
+    if (size && x.size !== size) continue;
+    if (mat && x.mat !== mat && !(allowNoMat && !x.mat)) continue;
+    const r = qlScore(words, x);
+    if (r.all && r.score > 0) out.push({ ...x.it, _s: r.score - (mat && !x.mat ? 1 : 0), _x: x });
+  }
+  return out.sort((a, b) => b._s - a._s || a.price - b.price);
+}
+function qlLabel(size, mat) { return [size ? size + '"' : '', mat ? QL_MAT_LABEL[mat] : ''].filter(Boolean).join(' '); }
+
+// ── Match a whole line, with header context ──
+function qlMatchLine(p, ctx) {
+  const words = p.words.length ? p.words : ['pipe'];
+  const eSize = p.size, eMat = p.mat;
+  const size = eSize || ctx.size;
+  let mat = eMat || ctx.mat;
+  if (!eMat && mat && size && !qlIndex().some(x => x.size === size && x.mat === mat)) mat = null;   // no 3/4" PVC exists — the old PVC header doesn't apply
+  const sig = [size || '', mat || '', words.slice().sort().join(' ')].join('|');
+  const learned = qlLearned()[sig];
+  if (learned && getItem(learned)) return { status: 'g', key: learned, options: qlFind(words, size, null, true).slice(0, 6), sig, learned: true, read: qlLabel(size, mat) };
+  // tiers: full context → drop what was only inherited → drop material → drop everything
+  const tiers = [
+    { size, mat, why: '' },
+    { size, mat: eMat, why: mat && !eMat ? `No ${qlLabel(size, mat)} ${words.join(' ')} in the book` : '' },
+    { size: eSize, mat: eMat, why: (ctx.size || ctx.mat) ? 'ctx' : '' },
+    { size: eSize || size, mat: null, why: mat ? `No ${qlLabel(size, mat)} ${words.join(' ')} — closest ${size ? size + '"' : ''} match` : '' },
+    { size: null, mat: null, why: size ? `No ${size}" ${words.join(' ')} in the book` : '' }
+  ];
+  const seen = new Set();
+  for (const t of tiers) {
+    const k = (t.size || '') + '|' + (t.mat || ''); if (seen.has(k)) continue; seen.add(k);
+    const res = qlFind(words, t.size, t.mat, true);
+    if (!res.length) continue;
+    const best = res[0], second = res[1];
+    // context that didn't fit a generic item (wax ring under a PEX header) isn't a problem
+    let note = t.why;
+    if (note === 'ctx') note = '';   // header didn't apply to this line (toilet flange under a PVC header) — fine
+    const tied = res.filter(r => r._s >= best._s - 1);
+    const clear = !second || best._s - second._s >= 2;
+    const status = clear && !note ? 'g' : 'y';
+    return { status, key: status === 'g' ? best.key : null, options: (status === 'g' ? res : tied.length > 1 ? tied : res).slice(0, 6), sig, note, read: qlLabel(t.size || size, t.mat || mat) };
+  }
+  // last resort: the old fuzzy search on the raw text
+  const raw = searchItems([size, mat, ...words].filter(Boolean).join(' '), 6).filter(r => r._s >= 6);
+  return { status: raw.length ? 'y' : 'r', key: null, options: raw, sig, note: raw.length ? 'Not sure — closest guesses' : '', read: qlLabel(size, mat) };
+}
+
+function matchQuickList() {
+  const lines = $('qlText').value.split('\n').map(l => l.trim()).filter(l => l && !/^[-=_\s]+$/.test(l));
+  if (!lines.length) { flagBad($('qlText')); return; }
+  const parsed = lines.map(qlParse);
+  const ctx = { size: null, mat: null };
+  qlRows = [];
+  parsed.forEach((p, i) => {
+    const next = parsed[i + 1];
+    const bare = p.qty === null && !p.words.length && (p.size || p.mat);
+    // "1/2 pex" with lines under it = a header; on its own it means the pipe
+    const nextBare = next && next.qty === null && !next.words.length;
+    const isHeader = (bare || p.header) && !!next && !nextBare;
+    if (p.size) ctx.size = p.size;
+    if (p.mat) ctx.mat = p.mat;
+    if (p.header && p.qty === null && !p.size && !p.mat) { qlRows.push({ header: true, line: lines[i], label: lines[i].replace(/:\s*$/, '') }); return; }   // "Kitchen:" label
+    if (isHeader || (p.header && !p.words.length)) { qlRows.push({ header: true, line: lines[i], label: qlLabel(ctx.size, ctx.mat) || lines[i] }); return; }
+    const r = qlMatchLine(p, { size: ctx.size, mat: ctx.mat });
+    qlRows.push({ line: lines[i], qty: p.qty === null ? 1 : p.qty, ...r });
   });
   $('qlText').style.display = 'none';
   renderQuickList();
 }
 function renderQuickList() {
-  const g = qlRows.filter(r => r.key).length, y = qlRows.filter(r => r.status === 'y' && !r.key).length, r = qlRows.filter(r => r.status === 'r' || r.status === 's').length;
-  const pills = `<div class="qsum">${g ? `<span class="pill g">✅ ${g} ready</span>` : ''}${y ? `<span class="pill y">⚠️ ${y} need a pick</span>` : ''}${r ? `<span class="pill r">❌ ${r} skipped</span>` : ''}</div>`;
+  const items = qlRows.filter(r => !r.header);
+  const g = items.filter(r => r.key).length, y = items.filter(r => r.status === 'y' && !r.key).length, rr = items.filter(r => r.status === 'r' || r.status === 's').length;
+  const pills = `<div class="qsum">${g ? `<span class="pill g">✅ ${g} ready</span>` : ''}${y ? `<span class="pill y">⚠️ ${y} need a pick</span>` : ''}${rr ? `<span class="pill r">❌ ${rr} skipped</span>` : ''}</div>`;
+  const qtyIn = i => `<input class="qlq" type="number" inputmode="decimal" min="0" step="any" value="${qlRows[i].qty}" onchange="qlQty(${i},this.value)" onclick="event.stopPropagation()" aria-label="Quantity">`;
   $('qlResults').innerHTML = pills + qlRows.map((row, i) => {
+    if (row.header) return `<div class="qlh">${esc(row.label)}<span>“${esc(row.line)}”</span></div>`;
+    const read = row.read ? ` · read as ${esc(row.read)}` : '';
     if (row.key) {
       const it = getItem(row.key);
       return `<div class="qm g"><div class="top"><span class="ico">✅</span>
-        <div style="flex:1;min-width:0"><div class="n">${row.qty} × ${esc(it.name)}</div><div class="m">${money(it.price)}/${esc(it.unit)} · ${esc(it.cat)}</div><div class="src">“${esc(row.line)}”</div></div>
+        ${qtyIn(i)}
+        <div style="flex:1;min-width:0"><div class="n">${esc(it.name)}</div><div class="m">${money(it.price)}/${esc(it.unit)} · ${esc(it.cat)}</div><div class="src">“${esc(row.line)}”${read}${row.learned ? ' · ⭐ your pick' : ''}</div></div>
         <div class="lt">${money(it.price * row.qty)}</div></div>
-        ${row.options.length > 1 ? `<button class="link blue" onclick="qlChange(${i})">Wrong item? Change</button>` : ''}</div>`;
+        ${row.options.length > 1 || row.learned ? `<button class="link blue" onclick="qlChange(${i})">Wrong item? Change</button>` : ''}</div>`;
     }
     if (row.status === 'y') {
-      return `<div class="qm y"><div class="top"><span class="ico">⚠️</span>
-        <div style="flex:1"><div class="ask">Which one did you mean?</div><div class="src" style="margin-top:2px">“${esc(row.line)}” · qty ${row.qty}</div></div></div>
+      return `<div class="qm y"><div class="top"><span class="ico">⚠️</span>${qtyIn(i)}
+        <div style="flex:1"><div class="ask">${row.note ? esc(row.note) : 'Which one did you mean?'}</div><div class="src" style="margin-top:2px">“${esc(row.line)}”${read}</div></div></div>
         ${row.options.map(o => `<button class="opt" data-key="${esc(o.key)}" onclick="qlPick(${i},this.dataset.key)"><div style="min-width:0"><div class="n">${esc(o.name)}</div><div class="m" style="font-size:11px;color:#999">${esc(o.cat)}</div></div><div class="p">${money(o.price)}</div></button>`).join('')}
         <button class="link" onclick="qlSkip(${i})">Skip this line</button></div>`;
     }
     return `<div class="qm r"><div class="top"><span class="ico">❌</span>
-      <div style="flex:1"><div class="n" style="color:var(--red)">“${esc(row.line)}”</div><div class="m">${row.status === 's' ? 'Skipped' : 'Not in the price book — add it with ＋ first'}</div></div></div>
+      <div style="flex:1"><div class="n" style="color:var(--red)">“${esc(row.line)}”</div><div class="m">${row.status === 's' ? 'Skipped' : 'Not in the price book' + (row.read ? ' as ' + esc(row.read) : '') + ' — add it with ＋ first'}</div></div></div>
       ${row.status === 's' && row.options.length ? `<button class="link blue" onclick="qlChange(${i})">Undo skip</button>` : ''}</div>`;
   }).join('');
-  const ready = qlRows.filter(r => r.key).length;
+  const ready = items.filter(r => r.key).length;
   $('qlActs').innerHTML = `<button class="btn ghost" onclick="qlEdit()">✏️ Edit list</button>` +
     `<button class="btn green" style="flex:2${ready ? '' : ';opacity:.4'}" ${ready ? '' : 'disabled'} onclick="qlSubmit()">Add ${ready} to cart${y ? ` · ${y} left` : ''}</button>`;
 }
-function qlPick(i, key) { qlRows[i].key = key; qlRows[i].status = 'g'; renderQuickList(); }
+function qlQty(i, v) { const n = parseFloat(v); qlRows[i].qty = n > 0 ? n : 1; renderQuickList(); }
+function qlPick(i, key) { qlRows[i].key = key; qlRows[i].status = 'g'; qlRows[i].note = ''; qlRemember(qlRows[i].sig, key); renderQuickList(); }
 function qlSkip(i) { qlRows[i].key = null; qlRows[i].status = 's'; renderQuickList(); }
-function qlChange(i) { qlRows[i].key = null; qlRows[i].status = qlRows[i].options.length ? 'y' : 'r'; renderQuickList(); }
+function qlChange(i) {
+  const r = qlRows[i];
+  if (r.key && !r.options.some(o => o.key === r.key)) { const it = getItem(r.key); if (it) r.options.unshift(it); }
+  r.key = null; r.learned = false; r.status = r.options.length ? 'y' : 'r'; r.note = 'Pick the right one — I\'ll remember it';
+  renderQuickList();
+}
 function qlEdit() { $('qlText').style.display = ''; $('qlResults').innerHTML = ''; $('qlActs').innerHTML = `<button class="btn ghost" onclick="closeSheet('qlSheet')">Cancel</button><button class="btn blue" style="flex:2" onclick="matchQuickList()">🔍 Match items</button>`; }
 function qlSubmit() {
-  const pending = qlRows.filter(r => r.status === 'y' && !r.key).length;
+  const pending = qlRows.filter(r => !r.header && r.status === 'y' && !r.key).length;
   if (pending && !confirm(pending + ' line' + (pending > 1 ? 's still need' : ' still needs') + ' a pick and will be left out. Continue?')) return;
   let n = 0;
   qlRows.forEach(r => {
-    if (!r.key) return; const it = getItem(r.key); if (!it) return;
+    if (r.header || !r.key) return; const it = getItem(r.key); if (!it) return;
     const ex = cart.find(c => c.key === r.key);
     if (ex) ex.qty = +(ex.qty + r.qty).toFixed(2); else cart.push({ key: it.key, name: it.name, cat: it.cat, unit: it.unit, price: it.price, qty: r.qty });
     n++;
