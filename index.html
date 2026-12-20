@@ -366,7 +366,7 @@ select.fld{padding:0 10px;font-weight:700}
     </div>
     <div class="card card-pad">
       <div class="lbl">Rates</div>
-      <p class="set-p" style="margin:0">Tax 6% · Materials markup ×1.5 · 1 tech $175/hr · 2 techs $225/hr</p>
+      <p class="set-p" style="margin:0">Tax 6% · Materials markup ×1.5 · 1 tech $175/hr · 2 techs $225/hr · Card fee 3.5%</p>
     </div>
     <div class="card card-pad">
       <div class="lbl" style="color:var(--red)">Reset</div>
@@ -915,7 +915,7 @@ const PRICE_DATA = [
 // ════════════════════════════════════════════════════════════
 //  ASR Price Book v2
 // ════════════════════════════════════════════════════════════
-const TAX = 0.06, MARKUP = 1.5, RATE1 = 175, RATE2 = 225;
+const TAX = 0.06, MARKUP = 1.5, RATE1 = 175, RATE2 = 225, CARD_FEE = 0.035;
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money = n => '$' + (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -941,6 +941,7 @@ let priceEdits = lsGet('asr_edits_v2', {});   // { key: {name,price,unit,cat,del
 let cart = lsGet('asr_cart', []);             // [{key,name,cat,unit,price,qty}]
 let laborHoursVal = lsStr('asr_labor_hours', '');
 let laborTechsVal = lsStr('asr_labor_techs', '1');
+let payCardVal = lsStr('asr_pay_card', 'no');
 
 // ── One-time migration from v1 (index-keyed edits/cart) ──
 (function migrate() {
@@ -978,7 +979,7 @@ function getItem(key) { return allItems().find(i => i.key === key) || null; }
 function getCats() { return [...new Set(allItems().map(i => i.cat))]; }
 const saveEdits = () => lsSet('asr_edits_v2', priceEdits);
 const saveUser = () => lsSet('asr_user_products', userProducts);
-function saveCart() { lsSet('asr_cart', cart); try { localStorage.setItem('asr_labor_hours', laborHoursVal); localStorage.setItem('asr_labor_techs', laborTechsVal); } catch (e) {} updateBadge(); }
+function saveCart() { lsSet('asr_cart', cart); try { localStorage.setItem('asr_labor_hours', laborHoursVal); localStorage.setItem('asr_labor_techs', laborTechsVal); localStorage.setItem('asr_pay_card', payCardVal); } catch (e) {} updateBadge(); }
 
 // ── Navigation ──
 const TABS = ['prices', 'cart', 'tm', 'settings'];
@@ -1222,7 +1223,8 @@ function totals() {
   const materials = cart.reduce((s, c) => s + c.price * c.qty, 0);
   const tax = materials * TAX, withTax = materials + tax, bill = withTax * MARKUP;
   const rate = laborTechsVal === '2' ? RATE2 : RATE1, hrs = parseFloat(laborHoursVal) || 0, labor = hrs * rate;
-  return { materials, tax, withTax, bill, rate, hrs, labor, grand: bill + labor };
+  const subtotal = bill + labor, card = payCardVal === 'yes', cardFee = card ? subtotal * CARD_FEE : 0;
+  return { materials, tax, withTax, bill, rate, hrs, labor, subtotal, card, cardFee, grand: subtotal + cardFee };
 }
 const fmtHrs = h => { const H = Math.floor(h), m = Math.round((h - H) * 60); return (H ? H + 'h' : '') + (m ? (H ? ' ' : '') + m + 'm' : '') || '0h'; };
 function updateBadge() {
@@ -1283,13 +1285,22 @@ function renderSummary() {
         <button class="${laborTechsVal === '2' ? 'on' : ''}" onclick="setTechs('2')">2 Techs<small>$${RATE2}/hr</small></button>
       </div>
       <div class="sumrow lab" style="border:none;margin-top:8px" id="laborRow"><span>Labor (${t.hrs || 0}h × $${t.rate})</span><span>${money(t.labor)}</span></div>
-      <div class="grand"><div class="k">Grand total<small>Billed materials + labor</small></div><div class="v" id="grandV">${money(t.grand)}</div></div>
+    </div>
+    <div class="card card-pad">
+      <div class="lbl">Paying with card?</div>
+      <div class="seg" style="margin-top:8px">
+        <button class="${!t.card ? 'on' : ''}" onclick="setCard('no')">No<small>Cash / check</small></button>
+        <button class="${t.card ? 'on' : ''}" onclick="setCard('yes')">Yes<small>+3.5% card fee</small></button>
+      </div>
+      <div id="payRows" style="margin-top:8px">${payRows(t)}</div>
+      <div class="grand"><div class="k">Grand total<small>${t.card ? 'Materials + labor + card fee' : 'Billed materials + labor'}</small></div><div class="v" id="grandV">${money(t.grand)}</div></div>
     </div>
     <div style="margin:14px"><button class="btn amber full" onclick="go('quote')">📄 Show customer quote</button></div>`;
 }
 function renderSummaryLive() { // update numbers without re-rendering the input (keeps keyboard open)
   const t = totals();
   $('grandV').textContent = money(t.grand);
+  $('payRows').innerHTML = payRows(t);
   $('laborRow').innerHTML = `<span>Labor (${t.hrs || 0}h × $${t.rate})</span><span>${money(t.labor)}</span>`;
   $('hrsNote').textContent = t.hrs ? fmtHrs(t.hrs) + ' · 15‑min steps' : 'Hours · 15‑min steps';
 }
@@ -1303,6 +1314,13 @@ function adjLabor(d) {
   const h = Math.max(0, Math.round(((parseFloat(laborHoursVal) || 0) + d) * 4) / 4);
   laborHoursVal = h ? String(h) : ''; saveCart(); renderSummary();
 }
+function payRows(t) {
+  return `<div class="sumrow"><span>Billed materials</span><span>${money(t.bill)}</span></div>
+      <div class="sumrow"><span>Labor</span><span>${money(t.labor)}</span></div>
+      <div class="sumrow"${t.card ? '' : ' style="border:none"'}><span>Subtotal</span><span>${money(t.subtotal)}</span></div>` +
+    (t.card ? `<div class="sumrow hl" style="border:none"><span>Card fee (3.5%)</span><span>${money(t.cardFee)}</span></div>` : '');
+}
+function setCard(v) { payCardVal = v; saveCart(); renderSummary(); }
 function setTechs(n) { laborTechsVal = n; saveCart(); renderSummary(); }
 function bumpCart(i, d) { const c = cart[i]; if (!c) return; c.qty = Math.max(1, +(c.qty + d).toFixed(2)); saveCart(); renderCart(); }
 function setCart(i, v) { const c = cart[i]; if (!c) return; const q = parseFloat(v); if (!q || q <= 0) { removeCart(i); return; } c.qty = q; saveCart(); renderCart(); }
@@ -1310,7 +1328,7 @@ function removeCart(i) { cart.splice(i, 1); saveCart(); renderCart(); }
 function clearCart() {
   if (!cart.length && !laborHoursVal) return;
   if (!confirm('Clear the cart and labor hours?')) return;
-  cart = []; laborHoursVal = ''; saveCart(); renderCart(); toast('Cart cleared');
+  cart = []; laborHoursVal = ''; payCardVal = 'no'; saveCart(); renderCart(); toast('Cart cleared');
 }
 
 // ── Customer quote (total only) ──
@@ -1324,7 +1342,10 @@ function renderQuote() {
         <div class="t" style="color:var(--amber-dk)">Service Quote</div>
         <div style="font-size:13px;color:var(--mute);margin-top:4px">${today()}</div>
       </div>
-      <div class="qtotal"><div class="k">Total</div><div class="v">${money(t.grand)}</div></div>
+      ${t.card ? `<div style="max-width:320px;margin:36px auto 0;font-size:15px">
+        <div class="sumrow"><span>Subtotal</span><span>${money(t.subtotal)}</span></div>
+        <div class="sumrow" style="border:none"><span>Card fee (3.5%)</span><span>${money(t.cardFee)}</span></div></div>` : ''}
+      <div class="qtotal"${t.card ? ' style="margin-top:16px"' : ''}><div class="k">Total</div><div class="v">${money(t.grand)}</div></div>
       <div class="foot">Quote valid for 30 days · Prices subject to change<br><br>Thank you for choosing ASR Plumbing</div>
     </div>`;
 }
@@ -1336,7 +1357,8 @@ function share(title, text) {
 }
 function fallbackCopy(text, cb) { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); cb(); }
 function shareQuote() {
-  share('ASR Plumbing Quote', `ASR Plumbing — Service Quote\n${today()}\n\nTotal: ${money(totals().grand)}\n\nQuote valid for 30 days.\nThank you for choosing ASR Plumbing.`);
+  const t = totals(), fee = t.card ? `Subtotal: ${money(t.subtotal)}\nCard fee (3.5%): ${money(t.cardFee)}\n` : '';
+  share('ASR Plumbing Quote', `ASR Plumbing — Service Quote\n${today()}\n\n${fee}Total: ${money(t.grand)}\n\nQuote valid for 30 days.\nThank you for choosing ASR Plumbing.`);
 }
 
 // ════════════════════════════════════════════════════════════
