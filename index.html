@@ -272,6 +272,7 @@ select.fld{padding:0 10px;font-weight:700}
 .tm-parts{margin:10px 0 2px;border:1px solid var(--line);border-radius:12px;overflow:hidden}
 .tm-ph{display:flex;justify-content:space-between;gap:8px;padding:9px 12px;background:var(--blue-lt);font-size:12px;font-weight:700;color:var(--blue-dk)}
 .tm-parts .citem{padding:10px 10px 10px 12px}.tm-parts .citem .lt{min-width:58px;font-size:13px}
+.unconf{display:inline-block;margin-left:4px;padding:1px 6px;border-radius:6px;background:#fff3d6;color:#8a5200;font-size:10px;font-weight:800;white-space:nowrap}
 .tmc .info{min-width:0}.tmc-n{width:100%;border:0;border-bottom:1px dashed var(--line);font-size:14px;font-weight:700;padding:2px 0;background:transparent;outline:none}
 .tmc-p{display:flex;align-items:center;gap:4px;margin-top:4px;font-size:11px;color:var(--mute)}.tmc-p input{width:74px;height:28px;border:1px solid var(--line);border-radius:8px;padding:0 6px;font-size:13px;font-weight:700}
 .tmc.np .tmc-p input{border-color:var(--red)}.nop{color:var(--red);font-size:11px;font-weight:800}
@@ -671,6 +672,15 @@ const PRICE_DATA = [
   { cat: '1" Black', name: '1×1/2 coupling', unit: 'ea', price: 3.15 },
   { cat: '1" Black', name: 'Nipple', unit: 'ea', price: 1.67 },
   { cat: '1" Black', name: 'Counter Strike adapter', unit: 'ea', price: 38.11 },
+  // ── Added Jan 1 2027 from online store prices (averaged) — unconfirmed until checked with Etna ──
+  { cat: '1-1/2" Pipe', name: 'Black pipe', unit: 'ft', price: 10.60, v2: true, unconf: true },
+  { cat: '1-1/2" Black', name: 'IPS ball valve', unit: 'ea', price: 32.22, v2: true, unconf: true },
+  { cat: '1-1/2" Black', name: 'Nipple 6"', unit: 'ea', price: 7.75, v2: true, unconf: true },
+  { cat: '1" Crimp PEX', name: 'Crimp ring', unit: 'ea', price: 0.68, v2: true, unconf: true },
+  { cat: '1" Crimp PEX', name: '1×3/4 coupling', unit: 'ea', price: 4.43, v2: true, unconf: true },
+  { cat: '3/4" Crimp PEX', name: 'Crimp ring', unit: 'ea', price: 0.42, v2: true, unconf: true },
+  { cat: '1" Poly (barbed)', name: 'Male adapter', unit: 'ea', price: 1.62, v2: true, unconf: true },
+  { cat: '1" Poly (barbed)', name: '90° elbow', unit: 'ea', price: 1.62, v2: true, unconf: true },
   // ── 1.5" PVC DWV ──
   { cat: '1-1/2" PVC DWV', name: 'Foam core pipe', unit: 'ft', price: 0.66 },
   { cat: '1-1/2" PVC DWV', name: '90° elbow', unit: 'ea', price: 0.96 },
@@ -824,6 +834,10 @@ const PRICE_DATA = [
   { cat: '1" MegaPress-G', name: 'Ball valve (bronze)', unit: 'ea', price: 100.60 },
   { cat: '1" MegaPress-G', name: 'Male adapter (PxM NPT) HNBR', unit: 'ea', price: 28.66 },
   { cat: '1" MegaPress-G', name: 'Female adapter (PxF NPT) HNBR', unit: 'ea', price: 28.44 },
+  // 1-1/2" MegaPress-G (added Jan 1 2027, averaged online prices, unconfirmed)
+  { cat: '1-1/2" MegaPress-G', name: '90° elbow (PxP) HNBR', unit: 'ea', price: 55.64, v2: true, unconf: true },
+  { cat: '1-1/2" MegaPress-G', name: 'Tee', unit: 'ea', price: 82.67, v2: true, unconf: true },
+  { cat: '1-1/2" MegaPress-G', name: 'Ball valve (bronze)', unit: 'ea', price: 229.89, v2: true, unconf: true },
   // ── Supports ──
   { cat: 'Supports', name: '1" copper nail hanger', unit: 'ea', price: 0.32 },
   { cat: 'Supports', name: '1" copper bell hanger', unit: 'ea', price: 1.41 },
@@ -984,6 +998,9 @@ function allItems() {
   return out;
 }
 function getItem(key) { return allItems().find(i => i.key === key) || null; }
+// a price taken from online stores, not yet checked with the supply house; saving the item's price clears it
+const isUnconf = it => !!(it && it.unconf) && !(it.key && priceEdits[it.key] && priceEdits[it.key].price !== undefined);
+const UNCONF_TAG = '<span class="unconf">Unconfirmed price</span>';
 function getCats() { return [...new Set(allItems().map(i => i.cat))]; }
 const saveEdits = () => lsSet('asr_edits_v2', priceEdits);
 const saveUser = () => lsSet('asr_user_products', userProducts);
@@ -1099,7 +1116,7 @@ function pickSuggest(key) {
 // ════════════════════════════════════════════════════════════
 function renderPrices() {
   const q = $('q').value.trim();
-  const items = searchItems(q);
+  const items = /^unconf/i.test(q) ? allItems().filter(isUnconf) : searchItems(q);
   const el = $('priceList');
   const inCart = {}; cart.forEach(c => inCart[c.key] = (inCart[c.key] || 0) + c.qty);
 
@@ -1124,7 +1141,7 @@ function renderPrices() {
       return `<div class="item" data-key="${k}">
         <button class="info" onclick="openEdit(this.closest('.item').dataset.key)">
           <div class="n">${esc(it.name)}</div>
-          <div class="p"><b>${money(it.price)}</b> / ${esc(it.unit)}${inCart[it.key] ? `<span class="incart">✓ ${inCart[it.key]} in cart</span>` : ''}</div>
+          <div class="p"><b>${money(it.price)}</b> / ${esc(it.unit)}${isUnconf(it) ? ' ' + UNCONF_TAG : ''}${inCart[it.key] ? `<span class="incart">✓ ${inCart[it.key]} in cart</span>` : ''}</div>
         </button>
         <input class="qty" type="number" inputmode="decimal" min="0" step="any" value="1" aria-label="Quantity"
           onfocus="this.select()" onkeydown="if(event.key==='Enter'){addToCart(this.closest('.item').dataset.key,this);this.blur()}">
@@ -1204,8 +1221,10 @@ function saveEdit() {
   const name = $('emName').value.trim(), price = parseFloat($('emPrice').value), unit = $('emUnit').value, cat = $('emCat').value.trim();
   if (!name) return flagBad($('emName'));
   if (isNaN(price) || price < 0) return flagBad($('emPrice'));
+  const wasUnconf = isUnconf(getItem(editKey));
   priceEdits[editKey] = { ...(priceEdits[editKey] || {}), name, price, unit, cat };
   saveEdits();
+  if (wasUnconf) { closeSheet('editSheet'); renderPrices(); toast('Saved · price marked checked'); cart.forEach(c => { if (c.key === editKey) Object.assign(c, { name, price, unit, cat }); }); saveCart(); return; }
   cart.forEach(c => { if (c.key === editKey) Object.assign(c, { name, price, unit, cat }); }); saveCart();
   closeSheet('editSheet'); renderPrices(); toast('Saved');
 }
@@ -1400,9 +1419,11 @@ const QL_MAT_WORDS = {
   mega: 'mega', megapress: 'mega', megapressg: 'mega',
   pvc: 'pvc', dwv: 'pvc', abs: 'pvc', sch40: 'pvc', foam: 'pvc',
   black: 'black', blk: 'black', iron: 'black', gas: 'black',
-  csst: 'csst', counterstrike: 'csst', tracpipe: 'csst'
+  csst: 'csst', counterstrike: 'csst', tracpipe: 'csst',
+  crimp: 'crimp', pexb: 'crimp',
+  poly: 'poly', barb: 'poly', barbed: 'poly'
 };
-const QL_MAT_LABEL = { pex: 'PEX', copper: 'Copper', press: 'ProPress', mega: 'MegaPress', pvc: 'PVC', black: 'Black', csst: 'CSST' };
+const QL_MAT_LABEL = { pex: 'PEX', copper: 'Copper', press: 'ProPress', mega: 'MegaPress', pvc: 'PVC', black: 'Black', csst: 'CSST', crimp: 'Crimp PEX', poly: 'Poly' };
 // what a list word stands for (canonical word)
 const QL_ALIAS = {
   ell: 'elbow', el: 'elbow', elb: 'elbow', elbo: 'elbow', l: 'elbow',
@@ -1472,6 +1493,8 @@ function qlItemSize(it) {
 function qlItemMat(it) {
   const c = norm(it.cat), n = norm(it.name);
   if (/pro pex/.test(c)) return 'pex';
+  if (/crimp pex/.test(c)) return 'crimp';
+  if (/poly/.test(c)) return 'poly';
   if (/sweat/.test(c)) return 'copper';
   if (/megapress/.test(c)) return 'mega';
   if (/pro press/.test(c)) return 'press';
@@ -1780,7 +1803,7 @@ function tmPartsHTML(p, i) {
     <div class="citem tmi tmc${tmNoPrice(x) ? ' np' : ''}">
       <button class="x" onclick="tmItemDel(${i},${k})" aria-label="Remove">✕</button>
       <div class="info"><input class="tmc-n" type="text" value="${esc(x.name)}" placeholder="Item name" onchange="tmItemName(${i},${k},this.value)" aria-label="Item name">
-        <div class="tmc-p"><span>Cost $</span><input type="number" inputmode="decimal" min="0" step="0.01" placeholder="no price" value="${tmNoPrice(x) ? '' : esc(x.price)}" onfocus="this.select()" onchange="tmItemPrice(${i},${k},this.value)" aria-label="Cost each"><span>/ ${esc(x.unit || 'ea')}</span></div></div>
+        <div class="tmc-p"><span>Cost $</span><input type="number" inputmode="decimal" min="0" step="0.01" placeholder="no price" value="${tmNoPrice(x) ? '' : esc(x.price)}" onfocus="this.select()" onchange="tmItemPrice(${i},${k},this.value)" aria-label="Cost each"><span>/ ${esc(x.unit || 'ea')}</span>${x.unconf && !tmNoPrice(x) ? UNCONF_TAG : ''}</div></div>
       <div class="step"><button class="dec" onclick="tmItemBump(${i},${k},-1)">−</button>
         <input type="number" inputmode="decimal" min="0" step="any" value="${x.qty}" onfocus="this.select()" onchange="tmItemSet(${i},${k},this.value)" onkeydown="if(event.key==='Enter')this.blur()">
         <button class="inc" onclick="tmItemBump(${i},${k},1)">+</button></div>
@@ -1788,7 +1811,7 @@ function tmPartsHTML(p, i) {
     </div>` : `
     <div class="citem tmi">
       <button class="x" onclick="tmItemDel(${i},${k})" aria-label="Remove">✕</button>
-      <div class="info"><div class="n">${esc(x.name)}</div><div class="m">${esc(x.cat)} · ${money(x.price)} / ${esc(x.unit)}</div></div>
+      <div class="info"><div class="n">${esc(x.name)}</div><div class="m">${esc(x.cat)} · ${money(x.price)} / ${esc(x.unit)}${x.unconf ? ' ' + UNCONF_TAG : ''}</div></div>
       <div class="step"><button class="dec" onclick="tmItemBump(${i},${k},-1)">−</button>
         <input type="number" inputmode="decimal" min="0" step="any" value="${x.qty}" onfocus="this.select()" onchange="tmItemSet(${i},${k},this.value)" onkeydown="if(event.key==='Enter')this.blur()">
         <button class="inc" onclick="tmItemBump(${i},${k},1)">+</button></div>
@@ -1796,7 +1819,7 @@ function tmPartsHTML(p, i) {
     </div>`).join('');
   const c = projCalc(p);
   return `<div class="tm-parts">
-    <div class="tm-ph"><span>Parts</span><span>${(p.items || []).length ? `${money(partsCost(p))} cost · <b>${money(c.pb)} billed</b>${tmUnpriced(p).length ? ` · <b style="color:var(--red)">${tmUnpriced(p).length} no price</b>` : ''}` : 'none yet'}</span></div>
+    <div class="tm-ph"><span>Parts</span><span>${(p.items || []).length ? `${money(partsCost(p))} cost · <b>${money(c.pb)} billed</b>${tmUnpriced(p).length ? ` · <b style="color:var(--red)">${tmUnpriced(p).length} no price</b>` : ''}${(p.items || []).filter(x => x.unconf && !tmNoPrice(x)).length ? ` · <b style="color:#b26a00">${(p.items || []).filter(x => x.unconf && !tmNoPrice(x)).length} unconfirmed</b>` : ''}` : 'none yet'}</span></div>
     ${rows}
     <div class="tm-add"><button class="press" onclick="tmAddParts(${i})">＋ Add parts</button><button class="press" onclick="tmAddCustom(${i})">✏️ Item with no price</button><button class="press" onclick="tmPasteParts(${i})">📋 Paste list</button>${cart.length ? `<button class="press" onclick="tmCartIn(${i})">🛒 Add cart (${cart.length})</button>` : ''}</div>
   </div>`;
@@ -1871,19 +1894,19 @@ function tmAddTo(p, it, qty) {
   if (!p || !it) return;
   p.items = p.items || [];
   const ex = p.items.find(x => x.key === it.key);
-  if (ex) ex.qty = +(ex.qty + qty).toFixed(2); else p.items.push({ key: it.key, name: it.name, cat: it.cat, unit: it.unit, price: it.price, qty });
+  if (ex) ex.qty = +(ex.qty + qty).toFixed(2); else p.items.push({ key: it.key, name: it.name, cat: it.cat, unit: it.unit, price: it.price, qty, ...(isUnconf(it) ? { unconf: true } : {}) });
 }
 function tmItemBump(i, k, d) { const x = tmData.projects[i].items[k]; if (!x) return; x.qty = Math.max(1, +(x.qty + d).toFixed(2)); saveTM(); renderTM(); }
 function tmItemSet(i, k, v) { const x = tmData.projects[i].items[k]; if (!x) return; const q = parseFloat(v); if (!q || q <= 0) { tmItemDel(i, k); return; } x.qty = q; saveTM(); renderTM(); }
 function tmItemDel(i, k) { tmData.projects[i].items.splice(k, 1); saveTM(); renderTM(); }
 // items that aren't in the price book: a name, a count, and a cost you can fill in later (or never)
-const tmCustomItem = (name, qty, price, unit) => ({ key: 'c:' + tmUid(), custom: true, name: String(name || '').trim() || 'Item', cat: 'Not in price book', unit: unit || 'ea', price: (price === '' || price === null || price === undefined || isNaN(Number(price))) ? null : Number(price), qty: qty > 0 ? qty : 1 });
+const tmCustomItem = (name, qty, price, unit, unconf) => ({ ...(unconf ? { unconf: true } : {}), key: 'c:' + tmUid(), custom: true, name: String(name || '').trim() || 'Item', cat: 'Not in price book', unit: unit || 'ea', price: (price === '' || price === null || price === undefined || isNaN(Number(price))) ? null : Number(price), qty: qty > 0 ? qty : 1 });
 function tmAddCustom(i) {
   const n = prompt('Item name (you can leave the price blank)', ''); if (n === null || !n.trim()) return;
   const p = tmData.projects[i]; p.items = p.items || []; p.items.push(tmCustomItem(n, 1, null)); saveTM(); renderTM();
 }
 function tmItemName(i, k, v) { const x = tmData.projects[i].items[k]; if (!x) return; x.name = v.trim() || x.name; saveTM(); renderTM(); }
-function tmItemPrice(i, k, v) { const x = tmData.projects[i].items[k]; if (!x) return; const n = parseFloat(v); x.price = v === '' || isNaN(n) || n < 0 ? null : n; saveTM(); renderTM(); }
+function tmItemPrice(i, k, v) { const x = tmData.projects[i].items[k]; if (!x) return; const n = parseFloat(v); x.price = v === '' || isNaN(n) || n < 0 ? null : n; delete x.unconf; saveTM(); renderTM(); }
 function tmPickTarget() { if (!tmPick) return null; const c = tmBook.customers.find(x => x.id === tmPick.c), j = c && c.jobs.find(x => x.id === tmPick.j); return j && j.projects[tmPick.pi] ? { c, j, p: j.projects[tmPick.pi] } : null; }
 function tmAddParts(i) { tmPick = { c: tmCust().id, j: tmData.id, pi: i }; go('prices'); }
 function tmPickDone() { tmPick = null; go('tm'); }
@@ -2020,9 +2043,9 @@ function tmImportData(d) {
   j.projects = d.projects.map(p => ({ name: p.name || '', materials: p.materials ? String(p.materials) : '', laborHours: p.laborHours ? String(p.laborHours) : '',
     laborRate: String(p.laborRate || RATE2), items: (p.items || []).map(x => {
       const q = Number(x.qty) > 0 ? Number(x.qty) : 1, it = !x.custom && x.key ? getItem(x.key) : null;
-      if (it) return { key: it.key, name: it.name, cat: it.cat, unit: it.unit, price: it.price, qty: q };   // today's price-book price
+      if (it) return { key: it.key, name: it.name, cat: it.cat, unit: it.unit, price: it.price, qty: q, ...(isUnconf(it) ? { unconf: true } : {}) };   // today's price-book price
       if (!x.custom && x.name && typeof x.price === 'number') return { key: x.key || 'c:' + tmUid(), name: x.name, cat: x.cat || '', unit: x.unit || 'ea', price: x.price, qty: q };
-      return tmCustomItem(x.name, q, x.price, x.unit);
+      return tmCustomItem(x.name, q, x.price, x.unit, x.unconf);
     }) }));
   c.jobs.push(j); tmBook.cur = { c: c.id, j: j.id }; if (d.id) tmBook.imported.push(d.id);
   saveTM(); go('tm'); toast('T&M sheet added'); return true;
