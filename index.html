@@ -366,7 +366,7 @@ select.fld{padding:0 10px;font-weight:700}
     </div>
     <div class="card card-pad">
       <div class="lbl">Rates</div>
-      <p class="set-p" style="margin:0">Tax 6% · Materials markup ×1.5 · 1 tech $175/hr · 2 techs $225/hr · Card fee 3.5%</p>
+      <p class="set-p" style="margin:0">Tax 6% · Materials markup ×1.5 · 1 tech $185/hr · 2 techs $260/hr · Card fee 3.5%</p>
     </div>
     <div class="card card-pad">
       <div class="lbl" style="color:var(--red)">Reset</div>
@@ -915,7 +915,7 @@ const PRICE_DATA = [
 // ════════════════════════════════════════════════════════════
 //  ASR Price Book v2
 // ════════════════════════════════════════════════════════════
-const TAX = 0.06, MARKUP = 1.5, RATE1 = 175, RATE2 = 225, CARD_FEE = 0.035;
+const TAX = 0.06, MARKUP = 1.5, RATE1 = 185, RATE2 = 260, CARD_FEE = 0.035;
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money = n => '$' + (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -1696,6 +1696,11 @@ function qlSubmit() {
 // ════════════════════════════════════════════════════════════
 let tmData = lsGet('asr_tm', { customer: '', dateStart: '', dateEnd: '', projects: [] });
 const saveTM = () => lsSet('asr_tm', tmData);
+// T&M projects save the rate itself, so sheets saved before a rate change keep the old rate.
+// Move every saved project onto today's rate for its tech count (1 tech = the old 1-tech rate, anything else = 2 techs).
+{ const OLD1 = ['175']; let moved = false;
+  (tmData.projects || []).forEach(p => { if (!p) return; const one = p.laborRate === String(RATE1) || OLD1.includes(String(p.laborRate)); const r = String(one ? RATE1 : RATE2); if (p.laborRate !== r) { p.laborRate = r; moved = true; } });
+  if (moved) saveTM(); }
 const projCalc = p => { const m = parseFloat(p.materials) || 0, h = parseFloat(p.laborHours) || 0, r = parseFloat(p.laborRate) || RATE2; return { m, h, r, l: h * r, t: m + h * r }; };
 function tmTotals() { return tmData.projects.reduce((a, p) => { const c = projCalc(p); a.m += c.m; a.l += c.l; a.h += c.h; return a; }, { m: 0, l: 0, h: 0 }); }
 
@@ -1715,8 +1720,8 @@ function renderTM() {
           <button class="inc" style="width:38px;height:46px" onclick="tmBump(${i},0.25)">+</button></div></div>
       </div>
       <div class="seg" style="margin-top:10px">
-        <button class="${p.laborRate === '175' ? 'on' : ''}" onclick="tmRate(${i},'175')">1 Tech<small>$175/hr</small></button>
-        <button class="${p.laborRate !== '175' ? 'on' : ''}" onclick="tmRate(${i},'225')">2 Techs<small>$225/hr</small></button>
+        <button class="${p.laborRate === String(RATE1) ? 'on' : ''}" onclick="tmRate(${i},'${RATE1}')">1 Tech<small>$${RATE1}/hr</small></button>
+        <button class="${p.laborRate !== String(RATE1) ? 'on' : ''}" onclick="tmRate(${i},'${RATE2}')">2 Techs<small>$${RATE2}/hr</small></button>
       </div>
       <div class="tm-sub"><div class="l" id="tml-${i}">Materials ${money(c.m)} · Labor ${money(c.l)}</div><div class="v" id="tmv-${i}">${money(c.t)}</div></div>
     </div>`;
@@ -1739,7 +1744,7 @@ function tmLive(i) {
 function tmSet(i, f, v) { tmData.projects[i][f] = v; saveTM(); tmLive(i); }
 function tmBump(i, d) { const p = tmData.projects[i]; const h = Math.max(0, Math.round(((parseFloat(p.laborHours) || 0) + d) * 4) / 4); p.laborHours = h ? String(h) : ''; $('tmh-' + i).value = p.laborHours; saveTM(); tmLive(i); }
 function tmRate(i, r) { tmData.projects[i].laborRate = r; saveTM(); renderTM(); }
-function addTMProject() { tmData.projects.push({ name: '', materials: '', laborHours: '', laborRate: '225' }); saveTM(); renderTM(); }
+function addTMProject() { tmData.projects.push({ name: '', materials: '', laborHours: '', laborRate: String(RATE2) }); saveTM(); renderTM(); }
 function removeTMProject(i) { const p = tmData.projects[i]; if ((p.name || p.materials || p.laborHours) && !confirm('Remove ' + (p.name || 'this project') + '?')) return; tmData.projects.splice(i, 1); saveTM(); renderTM(); }
 function resetTM() { if (!confirm('Start a new T&M sheet? The current one will be cleared.')) return; tmData = { customer: '', dateStart: '', dateEnd: '', projects: [] }; saveTM(); renderTM(); }
 
