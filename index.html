@@ -266,6 +266,16 @@ select.fld{padding:0 10px;font-weight:700}
 @media (prefers-color-scheme: dark){
   /* Keep light theme intentionally — readable in the field and matches printed quotes */
 }
+.tm-pick{display:flex;gap:8px}.tm-pick select{flex:1;min-width:0;appearance:auto;font-size:15px}
+.tm-pbtn{flex:none;height:46px;padding:0 14px;border-radius:12px;background:var(--blue);color:#fff;font-weight:800;font-size:14px}
+.tm-dels{display:flex;gap:16px;justify-content:flex-end;margin-top:12px}.tm-dels button{font-size:12px;font-weight:700;color:var(--red)}
+.tm-parts{margin:10px 0 2px;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.tm-ph{display:flex;justify-content:space-between;gap:8px;padding:9px 12px;background:var(--blue-lt);font-size:12px;font-weight:700;color:var(--blue-dk)}
+.tm-parts .citem{padding:10px 10px 10px 12px}.tm-parts .citem .lt{min-width:58px;font-size:13px}
+.tm-add{display:flex;flex-wrap:wrap;gap:6px;padding:10px}.tm-add button{flex:1 1 auto;height:40px;padding:0 10px;border-radius:10px;background:#fff;border:2px solid var(--blue);color:var(--blue);font-weight:800;font-size:13px}
+.tmbar{display:none;position:sticky;top:0;z-index:30;align-items:center;gap:10px;padding:10px 14px;background:var(--blue);color:#fff}.tmbar.on{display:flex}
+.tmbar div{flex:1;min-width:0}.tmbar b{display:block;font-size:14px}.tmbar small{display:block;font-size:11.5px;opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tmbar button{flex:none;height:38px;padding:0 16px;border-radius:10px;background:#fff;color:var(--blue);font-weight:800}
 </style>
 </head>
 <body>
@@ -273,6 +283,7 @@ select.fld{padding:0 10px;font-weight:700}
 
 <!-- ═════════════ PRICES ═════════════ -->
 <section id="v-prices" class="view on">
+  <div class="tmbar" id="tmPickBar"></div>
   <div class="hdr amber">
     <div class="hdr-row">
       <div style="flex:1;min-width:0">
@@ -331,19 +342,12 @@ select.fld{padding:0 10px;font-weight:700}
   <div class="hdr blue">
     <div class="hdr-row">
       <div style="flex:1"><h1>Time &amp; Materials</h1><div class="sub" id="tmSub">Build a summary sheet</div></div>
-      <button class="hbtn press" onclick="resetTM()">New</button>
+      <button class="hbtn press" onclick="resetTM()">＋ Job</button>
       <button class="hbtn solid press" style="color:var(--blue)" onclick="go('tmdoc')">👁 Preview</button>
     </div>
   </div>
   <div class="scroll pad-tab">
-    <div class="card card-pad">
-      <div class="lbl blue">Customer</div>
-      <input id="tmCustomer" class="tm-fld" type="text" placeholder="Customer name" oninput="tmData.customer=this.value;saveTM()">
-      <div class="row2">
-        <div style="flex:1"><div style="font-size:11px;font-weight:700;color:var(--mute);margin-bottom:4px">Start</div><input id="tmStart" class="tm-fld" type="date" onchange="tmData.dateStart=this.value;saveTM()"></div>
-        <div style="flex:1"><div style="font-size:11px;font-weight:700;color:var(--mute);margin-bottom:4px">End</div><input id="tmEnd" class="tm-fld" type="date" onchange="tmData.dateEnd=this.value;saveTM()"></div>
-      </div>
-    </div>
+    <div id="tmPicker"></div>
     <div id="tmProjects"></div>
     <button class="dash press" onclick="addTMProject()">＋ Add Project</button>
     <div id="tmTotals"></div>
@@ -989,7 +993,8 @@ function go(v) {
   document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v));
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.v === v));
   $('tabs').classList.toggle('hide', !TABS.includes(v));
-  if (v === 'prices') renderPrices();
+  if (v !== 'prices') tmPick = null;
+  if (v === 'prices') { renderPrices(); tmPickBanner(); }
   if (v === 'cart') renderCart();
   if (v === 'tm') renderTM();
   if (v === 'settings') { $('ghOwner').value = ghOwner; $('ghRepo').value = ghRepo; $('ghToken').value = ghToken; }
@@ -1138,6 +1143,12 @@ function addToCart(key, srcEl) {
   const qi = row && row.querySelector('.qty');
   const qty = Math.max(0, parseFloat(qi && qi.value) || 1);
   if (!qty) return;
+  const tgt = tmPickTarget();
+  if (tgt) { // adding parts to a T&M project instead of the quote cart
+    tmAddTo(tgt.p, it, qty); saveTM(); if (qi) qi.value = '1'; tmPickBanner();
+    const b = row && row.querySelector('.add'); if (b) { b.textContent = '✓'; b.classList.add('ok'); setTimeout(() => { b.textContent = '+'; b.classList.remove('ok'); }, 700); }
+    toast('Added to ' + (tgt.p.name || 'the project')); return;
+  }
   const ex = cart.find(c => c.key === key);
   if (ex) ex.qty = +(ex.qty + qty).toFixed(2);
   else cart.push({ key, name: it.name, cat: it.cat, unit: it.unit, price: it.price, qty });
@@ -1364,11 +1375,12 @@ function shareQuote() {
 // ════════════════════════════════════════════════════════════
 //  Quick list → cart  (green = sure · yellow = pick one · red = no match)
 // ════════════════════════════════════════════════════════════
-let qlRows = [];   // [{line, qty, status, key, options, ctx, note, header}]
+let qlRows = [], qlTarget = null;   // qlTarget: a T&M project to fill instead of the cart   // [{line, qty, status, key, options, ctx, note, header}]
 const QL_LEARN_KEY = 'asr_ql_learn_v1';
 function qlLearned() { try { return JSON.parse(localStorage.getItem(QL_LEARN_KEY) || '{}'); } catch (e) { return {}; } }
 function qlRemember(sig, key) { if (!sig) return; const m = qlLearned(); m[sig] = key; try { localStorage.setItem(QL_LEARN_KEY, JSON.stringify(m)); } catch (e) {} }
-function openQuickList() {
+function openQuickList(keepTarget) {
+  if (keepTarget !== true) qlTarget = null;
   $('qlText').value = ''; qlRows = [];
   $('qlText').style.display = ''; $('qlResults').innerHTML = '';
   $('qlActs').innerHTML = `<button class="btn ghost" onclick="closeSheet('qlSheet')">Cancel</button><button class="btn blue" style="flex:2" onclick="matchQuickList()">🔍 Match items</button>`;
@@ -1682,6 +1694,10 @@ function qlSubmit() {
   const pending = qlRows.filter(r => !r.header && r.status === 'y' && !r.key).length;
   if (pending && !confirm(pending + ' line' + (pending > 1 ? 's still need' : ' still needs') + ' a pick and will be left out. Continue?')) return;
   let n = 0;
+  const tq = qlTarget; qlTarget = null;
+  if (tq) { const c = tmBook.customers.find(x => x.id === tq.c), j = c && c.jobs.find(x => x.id === tq.j), p = j && j.projects[tq.pi];
+    if (p) { qlRows.forEach(r => { if (r.header || !r.key) return; const it = getItem(r.key); if (!it) return; tmAddTo(p, it, r.qty); n++; });
+      saveTM(); closeSheet('qlSheet'); toast('Added ' + n + ' item' + (n !== 1 ? 's' : '') + ' to ' + (p.name || 'the project')); go('tm'); return; } }
   qlRows.forEach(r => {
     if (r.header || !r.key) return; const it = getItem(r.key); if (!it) return;
     const ex = cart.find(c => c.key === r.key);
@@ -1694,25 +1710,84 @@ function qlSubmit() {
 // ════════════════════════════════════════════════════════════
 //  Time & Materials
 // ════════════════════════════════════════════════════════════
-let tmData = lsGet('asr_tm', { customer: '', dateStart: '', dateEnd: '', projects: [] });
-const saveTM = () => lsSet('asr_tm', tmData);
+// ── T&M book: customers, each with jobs; each job is one T&M sheet of projects ──
+// A project has labor, typed "other materials" and a parts cart from the price book.
+const tmUid = () => Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4);
+const newJob = (name) => ({ id: tmUid(), name: name || 'Job 1', dateStart: '', dateEnd: '', projects: [] });
+let tmBook = lsGet('asr_tm_book', null);
+if (!tmBook || !Array.isArray(tmBook.customers)) { // first run: move the one saved sheet under a customer, nothing is lost
+  const old = lsGet('asr_tm', null);
+  const j = newJob('Job 1');
+  if (old) { j.dateStart = old.dateStart || ''; j.dateEnd = old.dateEnd || ''; j.projects = Array.isArray(old.projects) ? old.projects : []; }
+  const c = { id: tmUid(), name: (old && old.customer) || '', jobs: [j] };
+  tmBook = { v: 1, customers: [c], cur: { c: c.id, j: j.id } };
+  lsSet('asr_tm_book', tmBook);   // the old 'asr_tm' copy stays on the phone as a backup
+}
+tmBook.customers.forEach(c => { if (!Array.isArray(c.jobs) || !c.jobs.length) c.jobs = [newJob()]; c.jobs.forEach(j => { if (!Array.isArray(j.projects)) j.projects = []; j.projects.forEach(p => { if (p && !Array.isArray(p.items)) p.items = []; }); }); });
+const tmCust = () => tmBook.customers.find(c => c.id === tmBook.cur.c) || tmBook.customers[0];
+const tmJob = () => { const c = tmCust(); return c.jobs.find(j => j.id === tmBook.cur.j) || c.jobs[0]; };
+let tmData = tmJob();
+function tmSync() { const c = tmCust(), j = tmJob(); tmBook.cur = { c: c.id, j: j.id }; tmData = j; }
+tmSync();
+const saveTM = () => lsSet('asr_tm_book', tmBook);
 // T&M projects save the rate itself, so sheets saved before a rate change keep the old rate.
 // Move every saved project onto today's rate for its tech count (1 tech = the old 1-tech rate, anything else = 2 techs).
 { const OLD1 = ['175']; let moved = false;
-  (tmData.projects || []).forEach(p => { if (!p) return; const one = p.laborRate === String(RATE1) || OLD1.includes(String(p.laborRate)); const r = String(one ? RATE1 : RATE2); if (p.laborRate !== r) { p.laborRate = r; moved = true; } });
+  tmBook.customers.forEach(c => c.jobs.forEach(j => j.projects.forEach(p => { if (!p) return; const one = p.laborRate === String(RATE1) || OLD1.includes(String(p.laborRate)); const r = String(one ? RATE1 : RATE2); if (p.laborRate !== r) { p.laborRate = r; moved = true; } })));
   if (moved) saveTM(); }
-const projCalc = p => { const m = parseFloat(p.materials) || 0, h = parseFloat(p.laborHours) || 0, r = parseFloat(p.laborRate) || RATE2; return { m, h, r, l: h * r, t: m + h * r }; };
-function tmTotals() { return tmData.projects.reduce((a, p) => { const c = projCalc(p); a.m += c.m; a.l += c.l; a.h += c.h; return a; }, { m: 0, l: 0, h: 0 }); }
 
+const partsCost = p => (p.items || []).reduce((s, x) => s + (Number(x.price) || 0) * (Number(x.qty) || 0), 0);
+const partsBilled = p => partsCost(p) * (1 + TAX) * MARKUP;   // same as the quote cart: parts + 6% tax, ×1.5
+const projCalc = p => { const typed = parseFloat(p.materials) || 0, pb = partsBilled(p), m = typed + pb, h = parseFloat(p.laborHours) || 0, r = parseFloat(p.laborRate) || RATE2; return { m, typed, pb, h, r, l: h * r, t: m + h * r }; };
+function jobTotals(j) { return j.projects.reduce((a, p) => { const c = projCalc(p); a.m += c.m; a.l += c.l; a.h += c.h; return a; }, { m: 0, l: 0, h: 0 }); }
+function tmTotals() { return jobTotals(tmData); }
+
+function tmPickerHTML() {
+  const c = tmCust();
+  const copt = tmBook.customers.map(x => `<option value="${esc(x.id)}"${x.id === c.id ? ' selected' : ''}>${esc(x.name || 'Unnamed customer')} (${x.jobs.length} job${x.jobs.length > 1 ? 's' : ''})</option>`).join('');
+  const jopt = c.jobs.map(x => { const t = jobTotals(x); return `<option value="${esc(x.id)}"${x.id === tmData.id ? ' selected' : ''}>${esc(x.name || 'Unnamed job')} · ${money(t.m + t.l)}</option>`; }).join('');
+  return `<div class="card card-pad">
+    <div class="lbl blue">Customer</div>
+    <div class="tm-pick"><select class="tm-fld" onchange="tmSelCust(this.value)" aria-label="Pick a customer">${copt}</select><button class="tm-pbtn press" onclick="tmNewCust()">＋ New</button></div>
+    <input id="tmCustomer" class="tm-fld" type="text" placeholder="Customer name" value="${esc(c.name)}" oninput="tmCust().name=this.value;saveTM();tmLiveSub()" onchange="renderTM()" style="margin-top:8px">
+    <div class="lbl blue" style="margin-top:14px">Job</div>
+    <div class="tm-pick"><select class="tm-fld" onchange="tmSelJob(this.value)" aria-label="Pick a job">${jopt}</select><button class="tm-pbtn press" onclick="tmNewJob()">＋ New</button></div>
+    <input id="tmJobName" class="tm-fld" type="text" placeholder="Job name, like Kitchen remodel" value="${esc(tmData.name)}" oninput="tmData.name=this.value;saveTM();tmLiveSub()" onchange="renderTM()" style="margin-top:8px">
+    <div class="row2">
+      <div style="flex:1"><div style="font-size:11px;font-weight:700;color:var(--mute);margin-bottom:4px">Start</div><input id="tmStart" class="tm-fld" type="date" value="${esc(tmData.dateStart)}" onchange="tmData.dateStart=this.value;saveTM()"></div>
+      <div style="flex:1"><div style="font-size:11px;font-weight:700;color:var(--mute);margin-bottom:4px">End</div><input id="tmEnd" class="tm-fld" type="date" value="${esc(tmData.dateEnd)}" onchange="tmData.dateEnd=this.value;saveTM()"></div>
+    </div>
+    <div class="tm-dels"><button onclick="tmDelJob()">Delete this job</button><button onclick="tmDelCust()">Delete this customer</button></div>
+  </div>`;
+}
+function tmPartsHTML(p, i) {
+  const rows = (p.items || []).map((x, k) => `
+    <div class="citem tmi">
+      <button class="x" onclick="tmItemDel(${i},${k})" aria-label="Remove">✕</button>
+      <div class="info"><div class="n">${esc(x.name)}</div><div class="m">${esc(x.cat)} · ${money(x.price)} / ${esc(x.unit)}</div></div>
+      <div class="step"><button class="dec" onclick="tmItemBump(${i},${k},-1)">−</button>
+        <input type="number" inputmode="decimal" min="0" step="any" value="${x.qty}" onfocus="this.select()" onchange="tmItemSet(${i},${k},this.value)" onkeydown="if(event.key==='Enter')this.blur()">
+        <button class="inc" onclick="tmItemBump(${i},${k},1)">+</button></div>
+      <div class="lt">${money(x.price * x.qty)}</div>
+    </div>`).join('');
+  const c = projCalc(p);
+  return `<div class="tm-parts">
+    <div class="tm-ph"><span>Parts</span><span>${(p.items || []).length ? `${money(partsCost(p))} cost · <b>${money(c.pb)} billed</b>` : 'none yet'}</span></div>
+    ${rows}
+    <div class="tm-add"><button class="press" onclick="tmAddParts(${i})">＋ Add parts</button><button class="press" onclick="tmPasteParts(${i})">📋 Paste list</button>${cart.length ? `<button class="press" onclick="tmCartIn(${i})">🛒 Add cart (${cart.length})</button>` : ''}</div>
+  </div>`;
+}
 function renderTM() {
-  $('tmCustomer').value = tmData.customer || ''; $('tmStart').value = tmData.dateStart || ''; $('tmEnd').value = tmData.dateEnd || '';
+  tmSync();
+  $('tmPicker').innerHTML = tmPickerHTML();
   $('tmProjects').innerHTML = tmData.projects.map((p, i) => {
     const c = projCalc(p);
     return `<div class="card card-pad proj">
       <div class="head"><div class="lbl blue" style="margin:0">Project ${i + 1}</div><button class="x" onclick="removeTMProject(${i})" aria-label="Remove project">✕</button></div>
       <input class="tm-fld" type="text" placeholder="Name — Basement, Irrigation…" value="${esc(p.name)}" oninput="tmSet(${i},'name',this.value)">
+      ${tmPartsHTML(p, i)}
       <div class="row2">
-        <div style="flex:1"><div style="font-size:11px;font-weight:700;color:var(--mute);margin-bottom:4px">Materials $</div>
+        <div style="flex:1"><div style="font-size:11px;font-weight:700;color:var(--mute);margin-bottom:4px">${(p.items || []).length ? 'Other materials $' : 'Materials $'}</div>
           <input class="tm-fld num" type="number" inputmode="decimal" step="0.01" min="0" placeholder="0.00" value="${esc(p.materials)}" onfocus="this.select()" oninput="tmSet(${i},'materials',this.value)"></div>
         <div style="flex:1"><div style="font-size:11px;font-weight:700;color:var(--mute);margin-bottom:4px">Labor hours</div>
           <div class="labor-in"><button class="dec" style="width:38px;height:46px" onclick="tmBump(${i},-0.25)">−</button>
@@ -1728,9 +1803,13 @@ function renderTM() {
   }).join('') || '<div class="empty" style="padding:28px">No projects yet<small>Add one per area of work</small></div>';
   renderTMTotals();
 }
+function tmLiveSub() {
+  const c = tmCust();
+  $('tmSub').textContent = (c.name || 'Customer') + ' · ' + (tmData.name || 'Job') + (tmData.projects.length ? ' · ' + tmTotals().h + ' hrs' : '');
+}
 function renderTMTotals() {
   const t = tmTotals();
-  $('tmSub').textContent = tmData.projects.length ? tmData.projects.length + ' project' + (tmData.projects.length > 1 ? 's' : '') + ' · ' + t.h + ' hrs' : 'Build a summary sheet';
+  tmLiveSub();
   $('tmTotals').innerHTML = tmData.projects.length ? `<div class="card card-pad" style="margin-bottom:6px">
     <div class="sumrow"><span>Total materials</span><span>${money(t.m)}</span></div>
     <div class="sumrow"><span>Total labor (${t.h} hrs)</span><span>${money(t.l)}</span></div>
@@ -1744,9 +1823,49 @@ function tmLive(i) {
 function tmSet(i, f, v) { tmData.projects[i][f] = v; saveTM(); tmLive(i); }
 function tmBump(i, d) { const p = tmData.projects[i]; const h = Math.max(0, Math.round(((parseFloat(p.laborHours) || 0) + d) * 4) / 4); p.laborHours = h ? String(h) : ''; $('tmh-' + i).value = p.laborHours; saveTM(); tmLive(i); }
 function tmRate(i, r) { tmData.projects[i].laborRate = r; saveTM(); renderTM(); }
-function addTMProject() { tmData.projects.push({ name: '', materials: '', laborHours: '', laborRate: String(RATE2) }); saveTM(); renderTM(); }
-function removeTMProject(i) { const p = tmData.projects[i]; if ((p.name || p.materials || p.laborHours) && !confirm('Remove ' + (p.name || 'this project') + '?')) return; tmData.projects.splice(i, 1); saveTM(); renderTM(); }
-function resetTM() { if (!confirm('Start a new T&M sheet? The current one will be cleared.')) return; tmData = { customer: '', dateStart: '', dateEnd: '', projects: [] }; saveTM(); renderTM(); }
+function addTMProject() { tmData.projects.push({ name: '', materials: '', laborHours: '', laborRate: String(RATE2), items: [] }); saveTM(); renderTM(); }
+function removeTMProject(i) { const p = tmData.projects[i]; if ((p.name || p.materials || p.laborHours || (p.items || []).length) && !confirm('Remove ' + (p.name || 'this project') + '?')) return; tmData.projects.splice(i, 1); saveTM(); renderTM(); }
+// customers and jobs
+function tmSelCust(id) { const c = tmBook.customers.find(x => x.id === id); if (!c) return; tmBook.cur = { c: c.id, j: c.jobs[c.jobs.length - 1].id }; saveTM(); renderTM(); }
+function tmSelJob(id) { tmBook.cur.j = id; saveTM(); renderTM(); }
+function tmNewCust() { const j = newJob('Job 1'), c = { id: tmUid(), name: '', jobs: [j] }; tmBook.customers.push(c); tmBook.cur = { c: c.id, j: j.id }; saveTM(); renderTM(); setTimeout(() => { const f = $('tmCustomer'); if (f) f.focus(); }, 60); }
+function tmNewJob() { const c = tmCust(), j = newJob('Job ' + (c.jobs.length + 1)); c.jobs.push(j); tmBook.cur.j = j.id; saveTM(); renderTM(); setTimeout(() => { const f = $('tmJobName'); if (f) { f.focus(); f.select(); } }, 60); }
+function resetTM() { tmNewJob(); toast('New job started'); }
+function tmDelJob() {
+  const c = tmCust(); if (!confirm('Delete ' + (tmData.name || 'this job') + (c.name ? ' for ' + c.name : '') + '? This can\'t be undone.')) return;
+  c.jobs = c.jobs.filter(j => j.id !== tmData.id); if (!c.jobs.length) c.jobs.push(newJob()); tmBook.cur.j = c.jobs[c.jobs.length - 1].id; saveTM(); renderTM();
+}
+function tmDelCust() {
+  const c = tmCust(); if (!confirm('Delete ' + (c.name || 'this customer') + ' and all ' + c.jobs.length + ' job' + (c.jobs.length > 1 ? 's' : '') + '? This can\'t be undone.')) return;
+  tmBook.customers = tmBook.customers.filter(x => x.id !== c.id);
+  if (!tmBook.customers.length) { const j = newJob(); tmBook.customers.push({ id: tmUid(), name: '', jobs: [j] }); }
+  const n = tmBook.customers[tmBook.customers.length - 1]; tmBook.cur = { c: n.id, j: n.jobs[n.jobs.length - 1].id }; saveTM(); renderTM();
+}
+// parts cart on a project
+let tmPick = null;   // {c, j, pi}: the project that Prices adds to
+function tmAddTo(p, it, qty) {
+  if (!p || !it) return;
+  p.items = p.items || [];
+  const ex = p.items.find(x => x.key === it.key);
+  if (ex) ex.qty = +(ex.qty + qty).toFixed(2); else p.items.push({ key: it.key, name: it.name, cat: it.cat, unit: it.unit, price: it.price, qty });
+}
+function tmItemBump(i, k, d) { const x = tmData.projects[i].items[k]; if (!x) return; x.qty = Math.max(1, +(x.qty + d).toFixed(2)); saveTM(); renderTM(); }
+function tmItemSet(i, k, v) { const x = tmData.projects[i].items[k]; if (!x) return; const q = parseFloat(v); if (!q || q <= 0) { tmItemDel(i, k); return; } x.qty = q; saveTM(); renderTM(); }
+function tmItemDel(i, k) { tmData.projects[i].items.splice(k, 1); saveTM(); renderTM(); }
+function tmPickTarget() { if (!tmPick) return null; const c = tmBook.customers.find(x => x.id === tmPick.c), j = c && c.jobs.find(x => x.id === tmPick.j); return j && j.projects[tmPick.pi] ? { c, j, p: j.projects[tmPick.pi] } : null; }
+function tmAddParts(i) { tmPick = { c: tmCust().id, j: tmData.id, pi: i }; go('prices'); }
+function tmPickDone() { tmPick = null; go('tm'); }
+function tmPickBanner() {
+  const b = $('tmPickBar'); if (!b) return; const t = tmPickTarget();
+  if (!t) { b.classList.remove('on'); b.innerHTML = ''; return; }
+  b.innerHTML = `<div><b>Adding to ${esc(t.p.name || 'Project ' + (tmPick.pi + 1))}</b><small>${esc(t.c.name || 'Customer')} · ${esc(t.j.name || 'Job')} · ${(t.p.items || []).length} part line${(t.p.items || []).length === 1 ? '' : 's'} · ${money(partsBilled(t.p))} billed</small></div><button class="press" onclick="tmPickDone()">Done</button>`;
+  b.classList.add('on');
+}
+function tmPasteParts(i) { qlTarget = { c: tmCust().id, j: tmData.id, pi: i }; openQuickList(true); }
+function tmCartIn(i) {
+  const p = tmData.projects[i]; cart.forEach(c => tmAddTo(p, { key: c.key, name: c.name, cat: c.cat, unit: c.unit, price: c.price }, c.qty));
+  saveTM(); renderTM(); toast('Added ' + cart.length + ' cart item' + (cart.length !== 1 ? 's' : '') + '. The cart is still there.');
+}
 
 function tmDates() {
   const o = { year: 'numeric', month: 'long', day: 'numeric' };
@@ -1767,7 +1886,7 @@ function renderTMDoc() {
       <div class="brand">
         <h1>ASR Plumbing</h1>
         <div class="t" style="color:var(--blue)">Time &amp; Materials Summary</div>
-        <div class="who"><b>${esc(tmData.customer || 'Customer')}</b><span>Service dates: ${tmDates()}</span></div>
+        <div class="who"><b>${esc(tmCust().name || 'Customer')}</b>${tmData.name ? `<span>Job: ${esc(tmData.name)}</span>` : ''}<span>Service dates: ${tmDates()}</span></div>
       </div>
       <div class="tmt">
         <div class="r h"><div>Project</div><div>Materials</div><div>Labor</div><div>Hrs</div><div>Total</div></div>
@@ -1786,7 +1905,7 @@ function renderTMDoc() {
 }
 function shareTM() {
   const t = tmTotals(), line = '─'.repeat(30);
-  let s = `ASR PLUMBING\nTime & Materials Summary\nCustomer: ${tmData.customer || '—'}\nService dates: ${tmDates()}\n${line}\n`;
+  let s = `ASR PLUMBING\nTime & Materials Summary\nCustomer: ${tmCust().name || '—'}\n${tmData.name ? 'Job: ' + tmData.name + '\n' : ''}Service dates: ${tmDates()}\n${line}\n`;
   tmData.projects.forEach((p, i) => { const c = projCalc(p); s += `\n${p.name || 'Project ' + (i + 1)}\n  Materials ${money(c.m)} · Labor ${money(c.l)} (${c.h} hrs)\n  Total ${money(c.t)}\n`; });
   s += `\n${line}\nTotal materials: ${money(t.m)}\nTotal labor: ${money(t.l)} (${t.h} hrs)\nGRAND TOTAL DUE: ${money(t.m + t.l)}\n\nThank you for choosing ASR Plumbing.`;
   share('ASR T&M Summary', s);
